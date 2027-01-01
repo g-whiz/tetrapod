@@ -204,6 +204,7 @@ impl Interface {
     pub(super) fn want_values(&self, session: &mut Session) {
         let wanted = self.wanted_values(session);
         session.want_values(&wanted);
+        session.spectrum.tap(self.tapped_slot(session));
     }
 
     /// Returns the values that the present screen draws and that a modulator moves. Those

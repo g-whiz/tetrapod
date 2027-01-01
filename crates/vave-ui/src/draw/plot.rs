@@ -84,15 +84,18 @@ pub(super) struct Drawing {
     is_computing: bool,
 }
 
-/// The estimated cycles of a place, and those that a drawn pass takes beside its layers.
-pub(super) type Effort = (u32, u32);
+/// The estimated cycles of a place, and those that a pass takes beside its layers, for a search and
+/// for a drawing.
+pub(super) type Effort = (u32, (u32, u32));
 
 /// A curve on a ground of its own.
-pub(super) const PLAIN: Effort = (PLACE_CYCLES, 0);
+pub(super) const PLAIN: Effort = (PLACE_CYCLES, (0, 0));
 /// Steep lines in several layers take longer than the canvas estimates.
-pub(super) const STEEP: Effort = (PLACE_CYCLES, 10_000);
+pub(super) const STEEP: Effort = (PLACE_CYCLES, (10_000, 10_000));
+/// A strip with the line of an equalizer also draws bars over its whole width, and fills a step.
+pub(super) const OVER_BARS: Effort = (PLACE_CYCLES, (0, 40_000));
 /// The edge of what a fast curve crosses is steep too, and its places take longer.
-pub(super) const FAST: Effort = (5 * PLACE_CYCLES, 10_000);
+pub(super) const FAST: Effort = (5 * PLACE_CYCLES, (10_000, 10_000));
 
 impl Drawing {
     /// Begins to draw one curve in some passes. Its places are `step` columns apart.
@@ -126,7 +129,7 @@ impl Drawing {
             join(&mut self.rows, (self.columns, self.step));
             if let Some(pass) = self.pass() {
                 canvas.end_curve(self.area, &self.rows, pass.layers(), cycles);
-                canvas.spend(extra);
+                canvas.spend_either(extra);
             }
             self.pass += 1;
             self.is_computing = false;
@@ -140,7 +143,7 @@ impl Drawing {
                 return true;
             }
             if canvas.cycles_left() < left {
-                canvas.spend(extra);
+                canvas.spend_either(extra);
             }
             self.pass += 1;
         }

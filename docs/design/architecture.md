@@ -574,7 +574,7 @@ A loop has the right length if it equals the time from its first kick to the kic
 
 ## 8. FFT Unit
 
-No firmware was found that uses the FFT unit for audio (Section 7 of `docs/research/feasibility.md`). The proposal starts with the live spectrum of OD-156, where a wrong result spoils only the picture. A test for time-stretch follows, with a software FFT as the reference on the host.
+No firmware was found that uses the FFT unit for audio (Section 7 of `docs/research/feasibility.md`). The proposal starts with the live spectrum of OD-156, where a wrong result spoils only the picture. A test for time-stretch follows, with a software FFT as the reference on the host. The first spectrum, behind the curve of an EQ, uses an FFT in software until a run on the unit has answered three questions about the FFT unit (Section 3.10 of `docs/design/interface-code.md`).
 
 Jobs from two cores run one at a time, so one core owns the FFT unit.
 

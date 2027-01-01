@@ -28,6 +28,7 @@ use crate::{
     modulators::{Part, bytes_of},
     notes,
     sound::{self, HitIndex, PART_VALUES, SoundPart},
+    spectrum::Spectrum,
 };
 
 /// Stands for the sound where it makes no difference, such as for the position in a
@@ -116,6 +117,7 @@ pub struct Session {
     modulator_positions: [[Option<ModulatorPosition>; SLOTS]; TRACKS],
     /// Where the modulators have moved the values on the screen.
     pub(crate) live: Live,
+    pub(crate) spectrum: Spectrum,
     effects: Effects,
     block_start: u32,
     /// The loudest sample of each track in its last blocks, from 0 to 128.
@@ -163,6 +165,7 @@ impl Session {
             modulation_changes: [0; TRACKS],
             modulator_positions: [[None; SLOTS]; TRACKS],
             live: Live::new(),
+            spectrum: Spectrum::new(),
             effects: Effects::START,
             block_start: 0,
             peaks: [0; TRACKS],
@@ -189,6 +192,7 @@ impl Session {
             modulation_changes,
             modulator_positions,
             live,
+            spectrum,
             effects,
             block_start,
             peaks,
@@ -208,6 +212,7 @@ impl Session {
         *modulation_changes = [0; TRACKS];
         *modulator_positions = [[None; SLOTS]; TRACKS];
         live.start_anew();
+        spectrum.tap(None);
         *effects = Effects::START;
         *block_start = 0;
         *peaks = [0; TRACKS];

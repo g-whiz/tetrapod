@@ -1,8 +1,11 @@
+use core::ops::Range;
+
 use vave_canvas::{Keys, TILE_WIDTH, TILES};
 
 use crate::{
     canvas::{Canvas, Curves, Pixels, ROWS, Unpacked, WIDTH},
     shown::{Shown, Strips},
+    spectrum::Bars,
 };
 
 /// The width and the height of the display in pixels.
@@ -76,6 +79,12 @@ pub struct Picture {
     shown: Option<Shown>,
     /// The strips in which a change is still to be looked for.
     waiting: Strips,
+    /// The waiting strips in which only the spectrum behind an equalizer has moved. The columns
+    /// from the first to the last bar that has moved are drawn without a search.
+    plotted: Strips,
+    moved_bars: Bars,
+    /// The columns to draw if the strip of `found` is one of them.
+    plotted_columns: Option<Range<usize>>,
     /// The strips in which decoration has moved.
     decorated: Strips,
     /// Whether the last step was in the middle of these.
@@ -117,6 +126,9 @@ impl Picture {
             keys: [[None; TILES]; STRIPS],
             shown: None,
             waiting: Strips::ALL,
+            plotted: Strips::NONE,
+            moved_bars: Bars::NONE,
+            plotted_columns: None,
             decorated: Strips::NONE,
             is_decoration: false,
             interrupted: (0, 0),
@@ -223,12 +235,27 @@ impl Picture {
         let (changed, decorated) = old.map_or((Strips::ALL, Strips::NONE), |old| {
             (shown.changed_since(&old), shown.decoration_since(&old))
         });
-        self.waiting.add(changed);
+        let bars = old.map_or(Bars::NONE, |old| shown.spectrum_since(&old));
+        let mut moved = bars.strips();
+        if changed == Strips::ALL || !shown.has_spectrum() {
+            self.plotted = Strips::NONE;
+            self.moved_bars = Bars::NONE;
+        } else {
+            let mut plotted = moved;
+            plotted.remove_all(self.waiting);
+            self.plotted.add(plotted);
+            self.moved_bars.add(&bars, self.plotted);
+            let mut others = self.plotted;
+            others.keep(changed);
+            self.moved_bars.add(&Bars::ALL, others);
+        }
+        moved.add(changed);
+        self.waiting.add(moved);
         self.decorated.add(decorated);
         if !old.is_some_and(|old| shown.has_same_curves(&old)) {
             self.curves.forget();
         }
-        if changed.contains(self.next.0) || decorated.contains(self.next.0) {
+        if moved.contains(self.next.0) || decorated.contains(self.next.0) {
             self.shape = 0;
         }
     }
@@ -300,6 +327,14 @@ impl Picture {
             self.waiting.remove(strip);
             self.decorated.remove(strip);
             self.searched = [0; TILES];
+            self.plotted_columns = None;
+            if self.plotted.contains(strip) && !self.is_decoration {
+                self.plotted.remove(strip);
+                let columns = self.moved_bars.take(strip);
+                self.plotted_columns = Some(columns);
+                self.found = Some([None; TILES]);
+                return false;
+            }
         }
         let (strip, first) = self.next;
         let canvas = Canvas::keys(&mut self.searched, top_of(strip).cast_signed());
@@ -326,6 +361,10 @@ impl Picture {
 
     /// Draws the next region of a strip whose keys are known. The decoration can begin in the
     /// middle of a strip. What changed before that waits until the other strips had their turn.
+    ///
+    /// Of a strip in which only the spectrum has moved, this draws the columns of its bars. The
+    /// next search there finds a change in each tile, because no keys belong to what the display
+    /// shows then.
     fn draw_found(
         &mut self,
         new: [Option<u32>; TILES],
@@ -339,7 +378,11 @@ impl Picture {
         };
         let end = end_of_part(old, &new, start);
         let top = top_of(strip);
-        let columns = coordinate(start * TILE_WIDTH)..coordinate(end * TILE_WIDTH);
+        let plotted = self.plotted_columns.clone();
+        let part = plotted
+            .clone()
+            .unwrap_or(start * TILE_WIDTH..end * TILE_WIDTH);
+        let columns = coordinate(part.start)..coordinate(part.end);
         let mut canvas = Canvas::part(
             &mut self.pixels,
             &mut self.shapes,
@@ -357,13 +400,14 @@ impl Picture {
         let next = changed_tile(old, &new, end);
         let goes_on = |end| !self.is_decoration && changed_tile(old, &new, end) == Some(end);
         let mut end_of_region = end;
-        while goes_on(end_of_region) {
+        while plotted.is_none() && goes_on(end_of_region) {
             end_of_region = end_of_part(old, &new, end_of_region);
         }
-        let region = self.begun * TILE_WIDTH..end_of_region * TILE_WIDTH;
-        let part = start * TILE_WIDTH..end * TILE_WIDTH;
+        let region = plotted
+            .clone()
+            .unwrap_or(self.begun * TILE_WIDTH..end_of_region * TILE_WIDTH);
         copy(&self.pixels, part, &region, &mut self.bytes);
-        if end < end_of_region {
+        if plotted.is_none() && end < end_of_region {
             self.next = (strip, end);
             *cycles = 0;
             return false;
@@ -379,6 +423,10 @@ impl Picture {
                     .get(..region.len() * ROWS * 2)
                     .unwrap_or_default(),
             });
+        }
+        if plotted.is_some() {
+            *old = [None; TILES];
+            return self.leave_strip();
         }
         let is_current = !self.waiting.contains(strip) && !self.decorated.contains(strip);
         for (old, new) in old.iter_mut().zip(new).take(end).skip(start) {
@@ -431,12 +479,7 @@ fn end_of_part(old: &[Option<u32>; TILES], new: &[Option<u32>; TILES], start: us
 }
 
 /// Copies some columns to their place in the bytes of a region that holds them.
-fn copy(
-    pixels: &Pixels,
-    columns: core::ops::Range<usize>,
-    region: &core::ops::Range<usize>,
-    bytes: &mut [u8],
-) {
+fn copy(pixels: &Pixels, columns: Range<usize>, region: &Range<usize>, bytes: &mut [u8]) {
     let (places, _) = bytes.as_chunks_mut::<2>();
     let first = columns.start - region.start;
     for (row, places) in pixels

@@ -707,6 +707,7 @@ impl Interface {
     /// request away after a second, even during such a request.
     pub fn advance(&mut self, session: &mut Session, now: Time) {
         self.follow_values(session);
+        session.spectrum.set_pace(self.effects.pace(now));
         if self.battery.advance(now) {
             self.events = self.events.wrapping_add(1);
         }
@@ -814,7 +815,10 @@ impl Interface {
             Event::Release(Control::Key(key)) => self.release_key(key, session, now),
             Event::Press(Control::Button(button)) => self.press_button(button, session),
             Event::Release(Control::Button(button)) => self.release_button(button),
-            Event::Turn(knob, detents) => self.turn(knob, detents, session, now),
+            Event::Turn(knob, detents) => {
+                self.effects.note_turn(now);
+                self.turn(knob, detents, session, now);
+            }
         }
         let is_heard = match Session::kind(self.track) {
             TrackKind::Drums => matches!(self.screen, Screen::Track | Screen::Sound),
@@ -836,10 +840,13 @@ impl Interface {
     /// Returns what stands for the picture that [`draw`](Self::draw) would draw now.
     #[must_use]
     pub fn shown(&self, session: &Session, now: Time) -> Shown {
-        let [events, changes] = self.macro_changes();
-        let events = self.events.wrapping_sub(events);
-        let changes = session.changes().wrapping_sub(changes);
-        Shown::new(self, session, now, [events, changes])
+        let mut counts = [self.events, session.changes()];
+        for narrow in [self.macro_changes(), self.equalizer_changes()] {
+            for (count, narrow) in counts.iter_mut().zip(narrow) {
+                *count = count.wrapping_sub(narrow);
+            }
+        }
+        Shown::new(self, session, now, counts)
     }
 
     /// Tells the session which values the screen needs.

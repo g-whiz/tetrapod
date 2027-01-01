@@ -49,6 +49,9 @@ impl Layer {
     }
 }
 
+/// The places of up to four marks on a curve.
+pub type Marks = [(i16, i16); 4];
+
 /// Which curve of a content is meant: its area, and how many curves with the same area came
 /// directly before it.
 pub(crate) type Name = (Area, u8);
@@ -61,6 +64,7 @@ pub struct Curves {
     rows: [Rows; KEPT],
     /// The place of the next curve, which replaces the oldest one.
     next: usize,
+    pub(crate) marks: Option<Marks>,
 }
 
 impl Default for Curves {
@@ -77,13 +81,15 @@ impl Curves {
             names: [None; KEPT],
             rows: [[0; POINTS]; KEPT],
             next: 0,
+            marks: None,
         }
     }
 
-    /// Forgets all curves. Whoever draws another content does this first.
+    /// Forgets all curves and marks. Whoever draws another content does this first.
     pub const fn forget(&mut self) {
         self.names = [None; KEPT];
         self.next = 0;
+        self.marks = None;
     }
 
     pub(crate) fn has(&self, name: Name) -> bool {

@@ -273,7 +273,7 @@ fn middle(canvas: &mut Canvas<'_>, area: Area, look: &Look) {
     canvas.fill(Area::new(area.x, 77, area.width, 1), look.guide());
 }
 
-type LiveHit<'a> = Live<Hit<'a>>;
+type LiveHit<'a> = Live<'a, Hit<'a>>;
 
 /// Draws a curve of a hit, which these of its values change.
 fn hit_curve<H: FnMut(f32) -> f32>(

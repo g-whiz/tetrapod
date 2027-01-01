@@ -10,22 +10,24 @@ use vave_mod::{Curve, Descriptor, Norm, Place, Sum};
 
 use super::{
     CARD_RADIUS, COLUMN, COLUMN_WIDTH, GAP, PANEL_RADIUS, card,
-    live::{CURVES, FAST_STEP, Live, Plot, live_curve, swept, widened},
+    live::{CURVES, FAST_STEP, Live, Plot, live_curve, live_curve_with, swept, widened},
     modulators,
-    plot::{LINE, curve, fall, root, sine_of},
+    plot::{LINE, OVER_BARS, curve, fall, root, sine_of},
     sound::{
         PANEL, Pass, QUIET_SHARE, Response, Slope, VALUES_HEIGHT, VALUES_TOP, between, colours,
-        empty_card, filled, live_response, marks, point, value_area, value_card, value_text,
+        disc, empty_card, filled, live_response, marks, point, value_area, value_card, value_text,
     },
     value,
 };
 use crate::{
     Effect, EffectKind, Interface, Session,
-    canvas::{Area, Canvas, Colour, Icon, Layer},
+    canvas::{Area, Canvas, Colour, Icon, Layer, Marks},
     effects::{ON, compressor as dynamics, distortion, eq as band, filter, gate, ring_modulator},
     modulators::Destination,
     shapes::{self, SMALL},
-    sound, theme,
+    sound,
+    spectrum::PLOT,
+    theme,
 };
 
 /// The rows of the cards of the slots.
@@ -42,6 +44,14 @@ const KIND_SIZE: i16 = 38;
 /// The rows of the head of a page, with the icon of the effect.
 const HEAD_TOP: i16 = 13;
 const HEAD_HEIGHT: i16 = 22;
+
+/// How much of the colour of the track the bars of a spectrum and their upper edges have.
+const SPECTRUM_SHARE: u16 = 60;
+const CREST_SHARE: u16 = 110;
+
+/// The place for the curve of an equalizer, whose line stays inside of the picture also at the
+/// edges.
+const EQ_CURVE: Area = Area::new(PLOT.x, PLOT.y + 2, PLOT.width, PLOT.height - 4);
 
 /// The number of the delay's parameter that sets its time, which only the free time uses, and
 /// that of the list with the free time.
@@ -198,6 +208,85 @@ fn kind_colour(effect: &Effect, full: Colour, back: Colour) -> Colour {
     }
 }
 
+/// Draws only the picture of the insert effect that is in view, on a canvas inside it. Nothing else
+/// of the page reaches the strips and the columns of the picture.
+pub(super) fn plot(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    canvas.fill(PANEL, theme::PANEL);
+    insert_plot(canvas, interface, session);
+}
+
+fn insert_plot(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
+    let full = theme::track(interface.track()).full;
+    let place = Place::Insert(interface.slot());
+    let live = Live::new(session, interface.track(), place, interface.effect(session));
+    let is_eq = live.steady().kind() == Some(EffectKind::Eq);
+    if !is_eq {
+        insert_picture(canvas, &live, PLOT, (full, theme::PANEL));
+    } else if canvas.shows(PLOT.y, PLOT.height) {
+        let colours = [CREST_SHARE, SPECTRUM_SHARE].map(|share| theme::PANEL.mixed(full, share));
+        canvas.begin_part(0);
+        canvas.bars(PLOT, session.spectrum.tops(), colours.into());
+        insert_picture(canvas, &live, EQ_CURVE, (full, theme::PANEL));
+        bands(canvas, &live, interface.turned_band());
+    }
+}
+
+/// Marks each band of an equalizer on its curve, unless this moves too fast. The mark of the band
+/// that a knob has turned last is larger and white.
+fn bands(canvas: &mut Canvas<'_>, live: &Live<'_, Effect>, turned: Option<u8>) {
+    const CYCLES: u32 = 20_000;
+    /// The radius of a mark and of the gap around it.
+    const SMALL: [i16; 2] = [3, 4];
+    const LARGE: [i16; 2] = [5, 6];
+    if live.is_fast(EffectKind::Eq.drawn()) {
+        return;
+    }
+    let effect = live.steady();
+    let Some(places) = canvas.marks(CYCLES, || band_places(effect)) else {
+        return;
+    };
+    let colour = kind_colour(
+        effect,
+        theme::QUIET_TEXT.mixed(theme::TEXT, 128),
+        theme::PANEL,
+    );
+    for is_turned in [false, true] {
+        let ([radius, border], colour) = if is_turned {
+            (LARGE, theme::TEXT)
+        } else {
+            (SMALL, colour)
+        };
+        for (band, (x, y)) in (0..).zip(places) {
+            if (turned == Some(band)) != is_turned {
+                continue;
+            }
+            let inside = PLOT.inset(border);
+            let place = (
+                x.max(inside.x).min(inside.x + inside.width),
+                y.max(inside.y).min(inside.y + inside.height),
+            );
+            disc(canvas, place, border, theme::PANEL);
+            disc(canvas, place, radius, colour);
+        }
+    }
+}
+
+/// Returns the places of the bands of an equalizer on its curve.
+fn band_places(effect: &Effect) -> Marks {
+    let response = equalizer(effect);
+    [
+        band::LOW_FREQUENCY,
+        band::FIRST_FREQUENCY,
+        band::SECOND_FREQUENCY,
+        band::HIGH_FREQUENCY,
+    ]
+    .map(|number| {
+        let hertz = effect.value(number);
+        let height = level_height(response.decibels(hertz));
+        point(EQ_CURVE, FREQUENCIES.place_of(hertz), height)
+    })
+}
+
 /// Draws the page of the insert effect that is in view.
 pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session) {
     let effect = interface.effect(session);
@@ -214,11 +303,7 @@ pub(super) fn insert_page(canvas: &mut Canvas<'_>, interface: &Interface, sessio
                 distortion_type(canvas, &effect, inside);
             }
         }
-        let y = HEAD_TOP + HEAD_HEIGHT + 6;
-        let area = Area::new(inside.x, y, inside.width, inside.y + inside.height - y);
-        let place = Place::Insert(interface.slot());
-        let live = Live::new(session, interface.track(), place, effect);
-        insert_picture(canvas, &live, area, (full, theme::PANEL));
+        insert_plot(canvas, interface, session);
     }
     let place = Place::Insert(interface.slot());
     page(canvas, interface, session, full, |number| {
@@ -584,15 +669,15 @@ fn equalizer_range(
 /// Draws the picture of an insert effect from its values, which is dim for one that is off.
 fn insert_picture(
     canvas: &mut Canvas<'_>,
-    live: &Live<Effect>,
+    live: &Live<'_, Effect>,
     area: Area,
     (full, back): (Colour, Colour),
 ) {
-    let effect = live.middle();
+    let effect = live.steady();
     let Some(kind) = effect.kind() else {
         return;
     };
-    let colour = kind_colour(&effect, full, back);
+    let colour = kind_colour(effect, full, back);
     let wave = [Layer::Line(LINE, colour)];
     let filled = filled(colour, back);
     let (step, layers) = match kind {
@@ -601,11 +686,12 @@ fn insert_picture(
         EffectKind::Gate => (1, &filled[..]),
         EffectKind::Distortion | EffectKind::RingModulator => (1, &wave[..]),
     };
+    let is_eq = kind == EffectKind::Eq;
     let plot = Plot {
         area,
         step,
-        layers,
-        ground: Some(back),
+        layers: if is_eq { &wave } else { layers },
+        ground: (!is_eq).then_some(back),
         numbers: kind.drawn(),
     };
     match kind {
@@ -626,14 +712,14 @@ fn insert_picture(
 }
 
 /// Draws the level of each frequency behind an equalizer.
-fn levels(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
+fn levels(canvas: &mut Canvas<'_>, live: &Live<'_, Effect>, plot: &Plot<'_>) {
     if live.is_fast(plot.numbers) {
         let half_step = half_step(FAST_STEP, plot.area);
         swept(canvas, plot, || equalizer_range(&live.along(), half_step));
         return;
     }
     let half_step = half_step(plot.step, plot.area);
-    live_curve(canvas, live, plot, |effect| {
+    live_curve_with(canvas, live, (plot, OVER_BARS), |effect| {
         let response = equalizer(effect);
         let notches = notches(effect);
         move |place| {
@@ -647,7 +733,7 @@ fn levels(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
 }
 
 /// Draws a slow sine behind a ring modulator.
-fn carrier(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
+fn carrier(canvas: &mut Canvas<'_>, live: &Live<'_, Effect>, plot: &Plot<'_>) {
     /// The periods of the slowest carrier in the picture, and the octaves to the fastest. The
     /// octaves of the sound would not fit.
     const PERIODS: f32 = 2.0;
@@ -665,7 +751,7 @@ fn carrier(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
 
 /// Draws the level behind a compressor for each level of a constant sound, both from -60 to
 /// 0 dB.
-fn compressor(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
+fn compressor(canvas: &mut Canvas<'_>, live: &Live<'_, Effect>, plot: &Plot<'_>) {
     const LOWEST: f32 = -60.0;
     live_curve(canvas, live, plot, |effect| {
         let response = compressor::Response::new(
@@ -679,7 +765,7 @@ fn compressor(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
 }
 
 /// Draws the gain of a gate that a short sound opens, and the threshold as a line.
-fn gate(canvas: &mut Canvas<'_>, live: &Live<Effect>, plot: &Plot<'_>) {
+fn gate(canvas: &mut Canvas<'_>, live: &Live<'_, Effect>, plot: &Plot<'_>) {
     /// The place at which the sound begins, the width of the longest stage, and the height of
     /// the open gate.
     const START: f32 = 0.1;

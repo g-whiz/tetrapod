@@ -17,6 +17,7 @@ use vave_seq::{BLOCK_FRAMES, BlockOutput, EditError, TRACKS, TrackIndex};
 use vave_ui::{Effects, Interface, Mixer, Modulation, Session, Sounds};
 
 use crate::{
+    analysis::{Analysis, SpectrumMemory},
     breaks,
     changes::{self, Behind, Changes, Screens},
     cores::{Job, Shared, TracksWork},
@@ -95,6 +96,11 @@ impl Losses {
         for is_silent in others.take(playing.saturating_sub(TRACKS_ALONE)) {
             *is_silent = true;
         }
+    }
+
+    fn has_lost(self, track: TrackIndex) -> bool {
+        let lost = self.tracks.get(usize::from(track.number()));
+        lost.copied().unwrap_or_default()
     }
 
     /// Returns the tracks that play, each with its number.
@@ -338,6 +344,8 @@ pub struct Sound {
     skips_meters: bool,
     /// The parameters whose values the tracks report in the present block.
     shown: [ShownParameters; TRACKS],
+    /// Nothing in a program without the memory for it.
+    analysis: Option<Analysis>,
 }
 
 impl Sound {
@@ -425,6 +433,7 @@ impl Sound {
             peaks: [0.0; TRACKS],
             skips_meters: false,
             shown: [ShownParameters::NONE; TRACKS],
+            analysis: None,
         };
         sound.load();
         sound
@@ -550,6 +559,24 @@ impl Sound {
             return;
         }
         self.pad_voices = self.pad_voices.saturating_sub(1).max(1);
+    }
+
+    /// Lets the page of an equalizer show the spectrum of its sound from now on. Without this call,
+    /// it shows none. If another value has already used `memory`, nothing changes.
+    pub fn show_spectrum(&mut self, memory: &'static SpectrumMemory) {
+        if let Some(analysis) = Analysis::new(memory) {
+            self.analysis = Some(analysis);
+        }
+    }
+
+    /// Does the next step of the spectrum that the screen of `session` shows, and returns whether
+    /// there was one to do. It takes up to a fifth of a block of 128 frames.
+    ///
+    /// The caller uses the function between two blocks, for example while a transfer to the
+    /// display runs. It changes nothing in the sound.
+    pub fn step_spectrum(&mut self, session: &mut Session) -> bool {
+        let analysis = self.analysis.as_mut();
+        analysis.is_some_and(|analysis| analysis.step(session))
     }
 
     /// Replaces `frames` with the next ones, and moves the song and its meters on.
@@ -699,6 +726,13 @@ impl Sound {
         for (shown, (track, patch)) in self.shown.iter_mut().zip(tracks) {
             *shown = ShownParameters::of(patch, session.shown_parameters(track));
         }
+        let tapped = session.tapped_slot();
+        if let Some(analysis) = &mut self.analysis {
+            analysis.follow(session);
+            if tapped.is_some_and(|(track, _)| self.losses.has_lost(track)) {
+                analysis.silence();
+            }
+        }
         let shared = Shared {
             events: self.parts.events,
             patches: self.patches,
@@ -707,6 +741,7 @@ impl Sound {
             recordings: self.breaks,
             loops: self.parts.loops,
             shown: &self.shown,
+            tap: self.analysis.as_ref().and_then(Analysis::tap),
         };
         let playing = self.parts.tracks.iter_mut().zip(self.losses.tracks);
         let mut playing = playing.map(|(track, is_lost)| (!is_lost).then_some(&mut **track));

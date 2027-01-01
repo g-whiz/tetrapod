@@ -171,7 +171,7 @@ pub(super) fn filled(colour: Colour, back: Colour) -> [Layer; 2] {
 
 fn synthesizer_picture(
     canvas: &mut Canvas<'_>,
-    live: &Live<SynthesizerSound>,
+    live: &Live<'_, SynthesizerSound>,
     picture: SynthesizerPicture,
     look: &Look,
 ) {
@@ -238,7 +238,7 @@ fn synthesizer_picture(
 
 fn mix(
     canvas: &mut Canvas<'_>,
-    live: &Live<SynthesizerSound>,
+    live: &Live<'_, SynthesizerSound>,
     area: Area,
     periods: f32,
     look: &Look,
@@ -359,7 +359,7 @@ pub(super) fn between(peaks: &[(f32, f32); CURVES], place: f32) -> Option<f32> {
 /// is fast.
 pub(super) fn live_response<T: Movable>(
     canvas: &mut Canvas<'_>,
-    live: &Live<T>,
+    live: &Live<'_, T>,
     plot: &Plot<'_>,
     response: impl Fn(&T) -> Response,
 ) {
@@ -388,7 +388,7 @@ fn filter_type(sound: &SynthesizerSound) -> (Pass, Slope) {
     }
 }
 
-fn filter(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, look: &Look) {
+fn filter(canvas: &mut Canvas<'_>, live: &Live<'_, SynthesizerSound>, area: Area, look: &Look) {
     const NUMBERS: [u8; 2] = [CUTOFF, RESONANCE];
     let response = |sound: &SynthesizerSound| {
         Response::new(
@@ -476,7 +476,7 @@ impl Corners {
 /// The numbers of the attack, the decay, the sustain, and the release.
 const STAGES: [u8; 4] = [10, 11, 12, 13];
 
-fn envelope(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, look: &Look) {
+fn envelope(canvas: &mut Canvas<'_>, live: &Live<'_, SynthesizerSound>, area: Area, look: &Look) {
     let plot = Plot {
         area,
         step: 2,
@@ -491,7 +491,7 @@ fn envelope(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, 
 }
 
 /// Marks the four places of an envelope that the knobs move, unless one is too fast.
-fn envelope_corners(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area) {
+fn envelope_corners(canvas: &mut Canvas<'_>, live: &Live<'_, SynthesizerSound>, area: Area) {
     if live.is_fast(&STAGES) {
         return;
     }
@@ -527,7 +527,7 @@ fn voice_point(sound: &SynthesizerSound, voice: u8) -> (f32, f32) {
 
 /// Draws a line for each voice. The lines of one note begin together and drift apart by the
 /// detune, and the notes that can sound at once lie above each other.
-fn voices(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, area: Area, look: &Look) {
+fn voices(canvas: &mut Canvas<'_>, live: &Live<'_, SynthesizerSound>, area: Area, look: &Look) {
     let sound = &live.middle();
     let (notes, count) = (sound.notes(), sound.unison());
     let is_fast = count > 1 && live.is_fast(&[DETUNE]);
@@ -579,7 +579,7 @@ fn note_count(canvas: &mut Canvas<'_>, sound: &SynthesizerSound) {
 
 /// Draws where the voices of one note stand between left and right, and which ones are higher.
 /// The lowest is on the left.
-fn spread(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, look: &Look) {
+fn spread(canvas: &mut Canvas<'_>, live: &Live<'_, SynthesizerSound>, look: &Look) {
     let area = Area::new(134, 24, 90, 98);
     canvas.begin_part(0);
     for share in [0.0, 0.5, 1.0] {
@@ -609,7 +609,7 @@ fn spread(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, look: &Look) {
 
 /// Draws the pitch on its way from one note to the next, the loudness of both notes, and
 /// their lengths. The notes are connected if one of the values needs that.
-fn glide(canvas: &mut Canvas<'_>, live: &Live<SynthesizerSound>, look: &Look) {
+fn glide(canvas: &mut Canvas<'_>, live: &Live<'_, SynthesizerSound>, look: &Look) {
     const GLIDE: u8 = 16;
     const NOTES: Area = Area::new(16, 114, 208, 17);
     const SECOND: i16 = 73;
@@ -725,7 +725,7 @@ pub(super) fn tile(
 /// along its way stand for it.
 pub(super) fn live_tile<T: Movable>(
     canvas: &mut Canvas<'_>,
-    (live, numbers): (&Live<T>, &[u8]),
+    (live, numbers): (&Live<'_, T>, &[u8]),
     place: impl Fn(&T) -> (i16, i16),
     icon: (&'static Icon, i16),
     look: &Look,

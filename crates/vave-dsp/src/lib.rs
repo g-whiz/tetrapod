@@ -61,6 +61,7 @@ pub mod reverb;
 mod ring_down;
 pub mod ring_modulator;
 mod sine;
+pub mod spectrum;
 mod square_root;
 mod switch;
 mod tan;

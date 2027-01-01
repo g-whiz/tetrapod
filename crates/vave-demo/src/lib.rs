@@ -18,6 +18,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod analysis;
 mod breaks;
 mod changes;
 mod cores;
@@ -30,6 +31,7 @@ mod shown;
 mod sound;
 mod stored;
 
+pub use analysis::SpectrumMemory;
 pub use cores::Job;
 pub use error::KeepError;
 pub use keeper::{Keeper, KeeperMemory, RamFlash};

@@ -1,7 +1,7 @@
 use core::ops::Range;
 
 use crate::{
-    curves::{Curves, Layer, Name, POINTS, Rows},
+    curves::{Curves, Layer, Marks, Name, POINTS, Rows},
     keys::{self, Keys, Shape},
     packed::{self, Frame, Unpacked},
 };
@@ -527,6 +527,23 @@ impl<'pixels> Canvas<'pixels> {
             .then_some((name, is_known))
     }
 
+    /// Begins a part with marks on a curve, and returns their places. `compute` takes this many
+    /// cycles, and only the first canvas that shares the curves calls it. A content has such a
+    /// part once at most.
+    pub fn marks(&mut self, cycles: u32, compute: impl FnOnce() -> Marks) -> Option<Marks> {
+        /// The estimated cycles to take marks that are known.
+        const KNOWN: u32 = 500;
+        let known = self.curves.as_ref().and_then(|curves| curves.marks);
+        if !self.begin_part(if known.is_some() { KNOWN } else { cycles }) {
+            return None;
+        }
+        let marks = known.unwrap_or_else(compute);
+        if let Some(curves) = &mut self.curves {
+            curves.marks = Some(marks);
+        }
+        Some(marks)
+    }
+
     #[inline(never)]
     fn layers(&mut self, area: Area, rows: &Rows, layers: &[Layer]) {
         /// The estimated cycles of a column that is only counted, and of one that is drawn.
@@ -655,6 +672,15 @@ impl<'pixels> Canvas<'pixels> {
         self.limit.cycles
     }
 
+    /// Takes estimated cycles off as [`spend`](Self::spend) does: the first number if the canvas only
+    /// finds keys, and the second one if it draws.
+    pub const fn spend_either(&mut self, (to_search, to_draw): (u32, u32)) {
+        self.spend(match self.target {
+            Target::Keys(_) => to_search,
+            Target::Pixels(..) => to_draw,
+        });
+    }
+
     /// Takes estimated cycles off for work beside the shapes. The next shape may then be
     /// left for later.
     pub const fn spend(&mut self, cycles: u32) {
@@ -708,6 +734,14 @@ impl<'pixels> Canvas<'pixels> {
     #[must_use]
     pub const fn top(&self) -> i16 {
         self.top
+    }
+
+    /// Returns whether the canvas has only columns of an area, and rows of it.
+    #[must_use]
+    pub const fn is_inside(&self, area: Area) -> bool {
+        self.columns.0 >= area.x
+            && self.columns.1 <= area.x + area.width
+            && self.shows(area.y, area.height)
     }
 
     /// Returns whether any of `height` rows from `y` on lies on the canvas.
@@ -1153,6 +1187,63 @@ impl<'pixels> Canvas<'pixels> {
                 } else if row == surface {
                     *pixel = crest;
                 }
+            }
+        }
+    }
+
+    /// Fills bars of 4 columns side by side, each from its upper row down to the lower edge of the
+    /// area.
+    ///
+    /// The upper row of a bar has the colour `crest`. A bar whose upper row is below the area is
+    /// empty.
+    pub fn bars(&mut self, area: Area, tops: &[u8], (crest, colour): (Colour, Colour)) {
+        const BAR: i16 = 4;
+        const COLUMNS: usize = BAR as usize;
+        const BARS: Effort = (100, 2);
+        if !self.takes(area, BARS) {
+            return;
+        }
+        let top = self.top;
+        let (rows, columns) = (
+            self.rows_of(area),
+            self.columns_of(area.x..area.x + area.width),
+        );
+        let pixels = match &mut self.target {
+            Target::Pixels(pixels, _) => pixels,
+            Target::Keys(keys) => {
+                let rows = (top, rows.end - top);
+                keys::add_bars(keys, (area.x, BAR), rows, tops, (crest, colour));
+                return;
+            }
+        };
+        let place = |coordinate: i16| usize::try_from(coordinate).unwrap_or(0);
+        let (crest, colour) = (crest.to_pixel(), colour.to_pixel());
+        let left_out = place(columns.start - area.x);
+        let (first_row, columns) = (place(rows.start - top), places::<WIDTH>(columns));
+        for (row, pixels) in rows.zip(pixels.iter_mut().skip(first_row)) {
+            let pixels = pixels.get_mut(columns.clone()).unwrap_or_default();
+            let mut tops = tops
+                .iter()
+                .map(|top| i16::from(*top))
+                .skip(left_out / COLUMNS);
+            let mut fill = |bar: &mut [u16]| {
+                if let Some(top) = tops.next()
+                    && row >= top
+                {
+                    bar.fill(if row == top { crest } else { colour });
+                }
+            };
+            let part = left_out.next_multiple_of(COLUMNS) - left_out;
+            let (start, rest) = pixels.split_at_mut(part.min(pixels.len()));
+            if !start.is_empty() {
+                fill(start);
+            }
+            let (bars, end) = rest.as_chunks_mut::<COLUMNS>();
+            for bar in bars {
+                fill(bar);
+            }
+            if !end.is_empty() {
+                fill(end);
             }
         }
     }

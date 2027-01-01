@@ -50,6 +50,7 @@ mod schedule;
 mod session;
 mod shown;
 mod sound;
+mod spectrum;
 mod tetrapods;
 mod theme;
 mod waves;

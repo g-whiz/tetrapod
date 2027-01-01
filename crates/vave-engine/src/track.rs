@@ -1,10 +1,10 @@
 mod instrument;
 mod leaving;
 
-use vave_dsp::drums::metal::Loops;
+use vave_dsp::{drums::metal::Loops, spectrum::Ring};
 use vave_mod::{
-    ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, SLOTS, SlotIndex,
-    TrackModulation, VoiceIndex,
+    InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, PatchChange, Place, SLOTS,
+    SlotIndex, TrackModulation, VoiceIndex,
 };
 use vave_seq::{BlockOutput, Event, NoteEnd, NoteEvent, NoteStart, TICKS, TickIndex, TrackIndex};
 
@@ -75,6 +75,7 @@ pub struct TrackInput<'a> {
     is_load: bool,
     changes: &'a [PatchChange],
     shown: &'a [ParameterIndex],
+    tap: Option<(InsertIndex, &'a Ring)>,
 }
 
 impl<'a> TrackInput<'a> {
@@ -103,6 +104,7 @@ impl<'a> TrackInput<'a> {
             is_load: false,
             changes: &[],
             shown: &[],
+            tap: None,
         }
     }
 
@@ -171,6 +173,16 @@ impl<'a> TrackInput<'a> {
     pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self {
         Self {
             shown: parameters,
+            ..self
+        }
+    }
+
+    /// Copies what comes out of an insert slot into this ring. An empty slot and one that is off
+    /// let the sound through. The copy changes no sample of the track.
+    #[must_use]
+    pub const fn with_tap(self, slot: InsertIndex, ring: &'a Ring) -> Self {
+        Self {
+            tap: Some((slot, ring)),
             ..self
         }
     }
@@ -311,7 +323,7 @@ impl Track {
         }
         chain
             .inserts
-            .play(&inserts, &mut audio.left, &mut audio.right);
+            .play(&inserts, &mut audio.left, &mut audio.right, input.tap);
         for ((_, mut audio), tick) in audio.ticks_mut().zip(&channel) {
             chain.channel.play(tick, &mut audio);
         }

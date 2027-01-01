@@ -10,6 +10,8 @@ mod timing;
 use core::{fmt, mem};
 
 use static_cell::{ConstStaticCell, StaticCell};
+#[cfg(not(feature = "measurement"))]
+use vave_demo::SpectrumMemory;
 use vave_demo::{Breaks, ComputedBreaks, Keeper, Memory, Sound, TRACKS};
 use vave_engine::Cores;
 use vave_engine::Track;
@@ -60,6 +62,8 @@ pub struct Storage {
     picture: StaticCell<Picture>,
     interface: StaticCell<Interface>,
     sounds: Memory,
+    #[cfg(not(feature = "measurement"))]
+    spectrum: SpectrumMemory,
     #[cfg(feature = "measurement")]
     breaks: ComputedBreaks,
 }
@@ -93,6 +97,8 @@ impl Storage {
             picture: StaticCell::new(),
             interface: StaticCell::new(),
             sounds: Memory::with(tracks),
+            #[cfg(not(feature = "measurement"))]
+            spectrum: SpectrumMemory::new(),
             #[cfg(feature = "measurement")]
             breaks: ComputedBreaks::new(),
         }
@@ -150,8 +156,7 @@ pub struct App {
     output: Output,
     silence: Silence,
     schedule: Schedule,
-    /// Whether the last step prepared a waveform.
-    has_prepared: bool,
+    last_step: Step,
     load: LoadMeter,
     clock: Clock,
     has_refused: bool,
@@ -161,6 +166,16 @@ pub struct App {
     /// The same for the measurement of both processors.
     #[cfg(feature = "measurement")]
     split: Option<Split>,
+}
+
+/// What the last step of the drawing did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// It prepared a part of a waveform.
+    Prepared,
+    /// It started a transfer to the display.
+    Sent,
+    Other,
 }
 
 /// The parts of the measurement of both processors, one after the other.
@@ -193,7 +208,8 @@ pub enum BothCores {
 impl App {
     /// Creates the instrument with its demo song, whose sampler plays the recordings of the
     /// firmware. With the feature `measurement`, which leaves no room for them, it computes
-    /// breaks as [`with_computed_breaks`](Self::with_computed_breaks) does.
+    /// breaks as [`with_computed_breaks`](Self::with_computed_breaks) does, and the page of an
+    /// equalizer shows no spectrum.
     ///
     /// This takes longer than a block of audio, so the caller creates the instrument first.
     ///
@@ -230,6 +246,8 @@ impl App {
     fn with(storage: &'static Storage, breaks: Breaks, cycles: fn() -> u32) -> Self {
         let session = session(&storage.session);
         let (mut sound, filled) = Sound::with_demo(&storage.sounds, breaks, session);
+        #[cfg(not(feature = "measurement"))]
+        sound.show_spectrum(&storage.spectrum);
         let mut load = LoadMeter::default();
         if filled.is_err() || sound.take_refusal() {
             load.add_fault(Fault::Demo);
@@ -243,7 +261,7 @@ impl App {
             output: Output::new(),
             silence: Silence::new(),
             schedule: Schedule::new(),
-            has_prepared: false,
+            last_step: Step::Other,
             load,
             clock: Clock::new(cycles),
             plays_demo: false,
@@ -532,7 +550,8 @@ impl App {
     ///
     /// While there is something to draw, both take turns, so that waveforms that change all the
     /// time cannot keep the display from changing. Decoration that moves by itself is drawn before
-    /// each picture.
+    /// each picture. The spectrum of a page is computed in the steps after a transfer has started,
+    /// which the display needs anyway, and while there is nothing to draw.
     ///
     /// While the instrument measures, it only draws when a case needs a transfer, and runs
     /// this case after the first region of the picture.
@@ -561,9 +580,18 @@ impl App {
         }
         let turn = self.schedule.turn(now);
         let start = self.clock.now();
-        let may_prepare = turn == Turn::Nothing || !self.has_prepared;
-        self.has_prepared = may_prepare && self.interface.prepare(self.session);
-        if !self.has_prepared {
+        let last_step = mem::replace(&mut self.last_step, Step::Other);
+        if (last_step == Step::Sent || turn == Turn::Nothing)
+            && let Some(sound) = &mut self.sound
+            && sound.step_spectrum(self.session)
+        {
+            self.load.add_drawing(self.clock.since(start));
+            return true;
+        }
+        let may_prepare = turn == Turn::Nothing || last_step != Step::Prepared;
+        if may_prepare && self.interface.prepare(self.session) {
+            self.last_step = Step::Prepared;
+        } else {
             if turn == Turn::Nothing {
                 return false;
             }
@@ -571,6 +599,10 @@ impl App {
                 self.session.sample_values();
             }
             let parts = (&mut *self.picture, &mut self.schedule);
+            let show = |region: Region<'_>| {
+                self.last_step = Step::Sent;
+                show(region);
+            };
             if draw_step(self.interface, self.session, parts, now, show) {
                 self.load.add_picture();
             }

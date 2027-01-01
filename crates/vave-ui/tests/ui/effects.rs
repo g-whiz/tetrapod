@@ -189,6 +189,9 @@ fn each_type_of_a_band_has_its_own_curve_and_undo_brings_it_back() {
     for (column, knob) in KNOBS.into_iter().enumerate() {
         let is_edge = column % 3 == 0;
         let start = values(&stage, 1, 0);
+        stage.turn(knob, 1);
+        undo(&mut stage);
+        assert_eq!(values(&stage, 1, 0), start);
         let first = picture(&stage);
         let mut pictures = vec![first.clone()];
         for kind in 1..4 {

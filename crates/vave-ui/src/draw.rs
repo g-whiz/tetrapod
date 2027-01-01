@@ -55,7 +55,9 @@ use crate::{
     notes::{self, Bar, NumberRange, PAGE_STEPS, PAGES, ValuePage},
     projects::PICTURE_COLUMNS,
     session::NO_SOUND,
-    shapes, theme,
+    shapes,
+    spectrum::PLOT,
+    theme,
     waves::{COLUMNS, Part},
 };
 
@@ -96,6 +98,9 @@ const STEPS_TOP: i16 = 25;
 pub(crate) const PAGES_END: i16 = 21;
 /// The row below the picture of a sound or an effect.
 pub(crate) const PANEL_END: i16 = sound::PANEL.y + sound::PANEL.height;
+/// The first row of the cards above the knobs, and the one after their last.
+pub(crate) const VALUE_ROWS: (i16, i16) =
+    (sound::VALUES_TOP, sound::VALUES_TOP + sound::VALUES_HEIGHT);
 /// The distance between the rows of drums and chops, that after the selected one, and the
 /// part of both that stays free.
 const HIT_ROW_HEIGHT: i16 = 25;
@@ -157,6 +162,13 @@ impl fmt::Write for Label {
 }
 
 pub(crate) fn screen(canvas: &mut Canvas<'_>, interface: &Interface, session: &Session, now: Time) {
+    if canvas.is_inside(PLOT)
+        && interface.tapped_slot(session).is_some()
+        && interface.sign(session).is_none()
+    {
+        effects::plot(canvas, interface, session);
+        return;
+    }
     canvas.clear(theme::BACKGROUND);
     content(canvas, interface, session, now);
     if let Some(sign) = interface.sign(session) {

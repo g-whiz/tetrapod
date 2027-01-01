@@ -25,6 +25,6 @@ mod packed;
 pub mod shapes;
 
 pub use canvas::{Area, Canvas, Colour, Font, Icon, Palette, Pixels, ROWS, Sprite, WIDTH};
-pub use curves::{Curves, Layer, POINTS, Rows};
+pub use curves::{Curves, Layer, Marks, POINTS, Rows};
 pub use keys::{Keys, TILE_WIDTH, TILES};
 pub use packed::Unpacked;

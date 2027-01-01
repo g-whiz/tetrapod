@@ -31,6 +31,7 @@ pub(crate) enum Shape {
     Line,
     Sprite,
     Ground,
+    Bars,
 }
 
 /// Returns the tiles that these columns of the display touch.
@@ -194,6 +195,37 @@ pub(crate) fn add_ground(
         column += 1;
         if column == TILE_WIDTH {
             (tile, column, last) = (tile + 1, 0, end);
+        }
+    }
+}
+
+/// Adds bars side by side from the column `x` on, each `width` columns wide, to the keys of their
+/// tiles. `tops` has the upper row of each bar. `top` is the first row of the strip, and `end` the
+/// edge below it.
+///
+/// Only the bars at which the upper row changes in the strip count, and one at or below `end` is
+/// like no bar.
+pub(crate) fn add_bars(
+    keys: &mut Keys,
+    (x, width): (i16, i16),
+    (top, end): (i16, i16),
+    tops: &[u8],
+    (crest, colour): (Colour, Colour),
+) {
+    let kind = colour.bits() << 8 | Shape::Bars as u32;
+    let (mut last_tile, mut last) = (TILES, end);
+    for (number, row) in (0..).zip(tops) {
+        let place = x + number * width;
+        let row = (i16::from(*row) - top).clamp(-1, end);
+        for tile in tiles(place, place + width) {
+            if tile != last_tile {
+                (last_tile, last) = (tile, end);
+            }
+            if row != last {
+                let words = [kind, crest.bits(), pair(place, row), pair(end, 0)];
+                add(keys, tile, words);
+            }
+            last = row;
         }
     }
 }

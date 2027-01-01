@@ -192,7 +192,7 @@ Each change of what the interface shows drops the known curves. If the content c
 
 If the content changes between the stages 2 and 3, the checksum no longer fits the drawn tile. The tile then loses it and is drawn again in the next round.
 
-Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs about one step for each of the 30 strips and sends nothing. Only what moves by itself and a turn of a macro on the overview name fewer. Such a turn changes only the strip of the macros, so `Interface::shown` leaves its event and its change of the session out of the counts, and `Shown` counts it by itself. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
+Every event and every change of the song or the mixer names all strips, even an event that changes nothing on the display. On the overview of the demo, such an event costs about one step for each of the 30 strips and sends nothing. Only what moves by itself, a turn of a macro on the overview, and a turn of a value on the page of an EQ name fewer. Such a turn changes only the strip of the macros, or the picture of the EQ and the cards of its values. `Interface::shown` therefore leaves its event and its change of the session out of the counts, and `Shown` counts it by itself. The tests compare this with a search through all strips, on every screen, and a test with random events compares the display with a full drawing. A caller that puts another `Session` in the place of the old one has to call `Picture::forget`, because the counts of changes of two sessions can be equal.
 
 When another screen opens, the drawing starts again at the top. The old screen stays below until the drawing arrives there, so the change is a wipe from the top to the bottom, and no region appears half drawn.
 
@@ -201,7 +201,7 @@ When another screen opens, the drawing starts again at the top. The old screen s
 - The overview, the mixer, and the step editors for the second scene, or with `just device-drawing-cost-every-scene` for each of the four, also with the large view of a held step, the squares of the passes in the line of its values, and the three pages of a note. It draws them again for full clips, which are clips with 128 notes on one page. For long notes, which are 128 notes that last four pages and lie over each other, it leaves out the mixer. For full rolls, which are full clips whose notes have 8 repeats that fall in level, an early or late start, a chance of 50%, and two of every 4 passes in which they play, it draws only the step editors.
 - The first screen of each track, and the choice of an engine with the frame on each of the four cards.
 - The 7 pages of the bass, and the pages of one hit of each kind: kick, snare, clap, open hi-hat, cymbal, cowbell, FM, and noise. Each page is drawn as a whole, and again after a turn of each knob.
-- The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb.
+- The slots of a track with each kind of insert effect, and the pages of each kind and of the delay and the reverb. On the page of the EQ, it also computes a spectrum and draws bars that all change.
 - The assignment of a modulator, also when all four modulators move each of the four values of a page, the page of these values, the four modulators of a track with one of each kind, the list of four connections, and the pages of each kind, while the points move.
 - The slots of a track and the mixer with 16 connections, while an LFO moves their values.
 - The pages of all six insert effects, the first screen and the pages of a synthesizer, the pages of a chop, and the pages of five hits, while an LFO moves their values. Each of them is drawn again with an LFO that is too fast for the display.
@@ -517,6 +517,99 @@ Each track has four macros, and a connection can read a macro or the pitch of a 
 - A stored project holds the macros and their connections. A test puts the patch of a track into a `Project`, stores it, loads it again, and compares.
 
 These parts are missing: key tracking for the notes of a drum kit or a sampler (question 6 in Section 11 of `docs/design/modulation.md`), and the automation of a macro (question 70 in Section 6 of `docs/design/interface.md`).
+
+### 3.10. The Spectrum of the EQ
+
+The pages of an EQ show the spectrum of the sound behind its slot, on the same axis as the curve of the bands (issue 58). `Ring` and `Spectrum` of `vave-dsp` hold the samples and compute the levels, `Sound::step_spectrum` of `vave-demo` does this in steps, and `vave-ui` moves and draws the bars. All values here are proposals.
+
+| Item | Design |
+| --- | --- |
+| Tap | Behind the insert of the slot whose page is open, before the next insert and the channel. An EQ that is off passes the sound on, so the page then shows its input. |
+| Samples | Half the sum of left and right, as 16-bit integers, in a ring of 2,048 samples. That is 46 ms. Opposite sides cancel in this sum, so a sound that is opposite on both sides is missing in the picture. |
+| Core and time | The core that renders the track writes the ring at the end of the insert. CPU0 reads it between two blocks, when CPU1 has ended its work, as it reads the reports of the tracks. |
+| Window | Hann. A sine keeps its level within 1.5 dB between two bins (calculated). |
+| Length | 2,048 samples give bins 21.5 Hz apart. With 1,024 samples, two bins would cover the octave from 43 to 86 Hz. |
+| Rate | Once for each picture, so at most 25 times a second. About 86% of the ring is new then (calculated). |
+| Bars | 51, one for each 4 columns, over the ten octaves from 20 Hz on. A bar that covers several bins shows the largest of them, so a sine keeps its height at every frequency. Below about 150 Hz, a bar is narrower than the distance of two bins and takes the value between them. |
+| Height | From -72 dB at the lower edge to 0 dB, which is a sine of full scale, at the upper one. The curve keeps its own scale of 24 dB up and down. |
+| Time | A bar rises at once and falls by at most 1.5 dB in each picture, which is about 37 dB in a second. |
+| Turning knob | While a knob turns, the bars stand still and nothing computes a spectrum, so the curve gets the whole time. They go on 150 ms after the last detent from the heights that they show. For the first 80 ms, the track does not write the ring either, so a turning knob makes no block longer. The 70 ms that are left fill the ring anew. |
+
+The spectrum belongs to the open page alone:
+
+- While no page of an EQ is open, no track gets the ring, and the main loop computes nothing. The only work in a block is one test for each slot. Section 3.10.2 has what the change costs in total. Holding LFO and turning a knob ends the spectrum too, because the page then shows the assignment.
+- Another track, another slot, another page than one of an EQ, and another project empty the bars and the ring. The sound of one slot never shows on the page of another one.
+- The ring takes zeros while the track is silent, so the bars fall to the lower edge. The ring of a track that a lost CPU1 has left silent is emptied.
+- The test build shows no spectrum. Beside the memory of its measurements, only about 8 KB of RAM are left above the reserve, and the spectrum needs 12 KB, so `App` leaves the memory out with the feature `measurement`. `vave-firmware-load`, `vave-prototype`, and the page of the simulation have it.
+
+#### 3.10.1. FFT Unit or Software
+
+Section 3 of `docs/research/hardware.md` has the sources of the FFT unit. The software treats 2,048 real samples as 1,024 complex ones, with `f32` code of radix 4:
+
+| Part, for 2,048 samples | Software, cycles (calibrated estimate) | FFT unit, cycles |
+| --- | --- | --- |
+| Window, and the samples in their order | 67,000 | About the same, to integers of 32 bits (assumption) |
+| Transform | 204,000 to 223,000 | 28,000 with the wait (calculated from the 9,620 ticks at 240 MHz for 1,024 points) |
+| Levels of the bars | 125,000 | The same |
+| Whole | 415,000 | 220,000 |
+
+A trial of two versions of the software gave the estimates, and both took 415,000 to 418,000 cycles. Nobody has shown that this is the least. At 25 pictures a second, they take 3.2% of the time of CPU0, and the FFT unit would take 1.7% (calculated). The estimates leave out the misses of the caches.
+
+The FFT unit is cheaper by its sources, but these points have no source:
+
+1. Whether the unit has the same speed and results with the clock of this firmware, because the measurements ran with the clock of another program.
+2. Whether its buffers need an alignment. The programs that this project read align them to 16 bytes, and none of them tried less.
+3. Whether it disturbs the sound while CPU1 renders and DMA feeds the outputs. The probe behind the measurements ran one job at a time with the interrupts off.
+
+The spectrum is therefore computed in software. A run of the silent test build can answer the three questions later: it transforms the same 2,048 samples with both ways and compares them, times the unit with `TIMER4`, repeats this with buffers at 4, 8, and 16 bytes, and at last lets both cores play the slowest song meanwhile and compares the digest of the sound. The unit writes to RAM by address, so the buffers are fixed, a job has a limit for its wait, and a job that does not end leaves the unit switched off. If all results fit, the transform changes to the unit, and the rest stays.
+
+#### 3.10.2. Cost
+
+| Item | Cost |
+| --- | --- |
+| Ring, written in each block of 256 frames | About 2,000 cycles of the core that renders the track, 0.1% of a block (rough estimate) |
+| Spectrum | 389,000 cycles for each picture, between the blocks and in 4 steps: the window, the transform in two parts of three and two passes, and the levels. The longest step takes 12.4% of a block of 128 frames, and the limit is 20% (calibrated estimates of `just device-drawing-cost`). |
+| Transfer to the display | At most 2.4 ms for a strip, if bars at both ends of its 204 columns have moved (calculated), so at most 27 ms for the 11 strips of the picture. The loudest and the quietest bar of an ordinary sound span about 9 of them. |
+| RAM | 4 KB for the ring, 8 KB for the transform, and less than 0.5 KB for the bars |
+
+The model of the chip with its caches gave these figures on 2027-01-01, for the release build before and after this change (calculated with `just check-device-scenes`, in part with a changed runner). The demo has the three insert effects of that check. Of the slowest song, both scenes of the longest blocks are shown. A value that reaches the display counts the cards of the values while a knob turns by a detent every 20 ms.
+
+| Figure | Demo, before | Demo, after | Slowest song, before | Slowest song, after |
+| --- | --- | --- | --- | --- |
+| Pictures a second while the spectrum moves | None | 25 | None | 20 to 22 |
+| Values that reach the display in a second, while a knob turns | 23 | 22 | 8 and 15 | 7 and 12 |
+| Mean block with the page closed, in thousandths | 556 | 571 | 719 | 733 |
+| Slowest block with the page closed, in thousandths | 695 | 704 | 943 | 955 |
+| Slowest block while a knob turns on the page, in thousandths | 712 | 733 | 960 | 968 |
+
+- No block was late. In other runs of nearly the same builds, the values for a turning knob in the slowest song differed by up to a quarter in both directions, because the cache holds other code then.
+- On the page of the drum kit, the slowest block while knobs turn took 967 thousandths before and 1,029 after. Runs of builds without this change reached 998 on the page of the EQ. Such single blocks are not late, because the output holds a finished block ahead.
+- With the page closed, a block takes about 1.4% longer in the slowest song and 2.7% in the demo. In the slowest song, about a third of this goes away in a build without the tap. The rest has no proven cause. The change moves the code of the engine to other addresses, and the cache is the likely reason (assumption).
+- One step between two blocks of audio was tried too, so that a transfer begins earlier. It gave this page one or two pictures more and the other pages none, and one block of the slowest song took 1,046 thousandths while a knob turned, so the main loop stays as it is.
+
+#### 3.10.3. Picture
+
+- The bars are filled with a dark shade of the colour of the track, with a brighter upper row. The curve of the bands lies in front of them as a bright line without an area below it, so it stays readable. While a value moves too fast for the display, the page draws only both edges of what the curve crosses.
+- Four dots on the curve mark the bands. The dot of the band whose knob turned last since the page is open is larger and white. No dot is drawn while one of these values moves too fast.
+- Where only the bars have moved, `Picture` draws and sends one region for each strip without a search for changed tiles. The region reaches from the first to the last bar that has moved in this strip. A region inside the plot needs only the panel, the bars, the curve, and the dots, so nothing else of the page is drawn for it, also while a knob turns.
+- The places of the dots are computed once for each change of the values and kept with the curves, because every strip of the plot needs them.
+- The step after the start of a transfer computes a part of the spectrum. The next region has to wait for this transfer anyway.
+- The other pages with a curve stay as they are.
+
+#### 3.10.4. Tests
+
+| Test | Fault that it finds |
+| --- | --- |
+| A sine at the middle of each bar, with its highest bar and its height | A wrong axis, order of the bins, or window |
+| Silence, a track that falls silent, and one that is lost | Old samples that stay in the picture |
+| A note through an EQ, with and without a boosted band, behind each slot | A tap before the insert |
+| The same song with the page open and closed, compared bit by bit | A tap that changes the sound |
+| Each way to leave the page | A spectrum that goes on, or an old one that shows |
+| Random spectra and turns with steps of any length, compared with a full drawing | A tile that stays old when only the bars are sent |
+| The page of the EQ in `just check-device-scenes` | Fewer than 15 pictures a second, or late blocks, while the spectrum moves. It adds a look of about a second to each scene with effects. |
+| The spectrum in `just device-drawing-cost` | A step above 20% of a block |
+
+All but the last two run on the host and take about a second together (measured).
 
 ## 4. The Image `vave-prototype`
 

@@ -3,17 +3,18 @@
 //! A value that moves too fast for the display has no place there. Its picture is then the area
 //! that the curve crosses, which stands still.
 
-use core::slice;
+use core::{cell::Cell, slice};
 
 use vave_engine::SHOWN_PARAMETERS;
 use vave_mod::Place;
 use vave_seq::TrackIndex;
 
-use super::plot::{Drawing, FAST, PLAIN, Pass, STEEP, THIN_LINE};
+use super::plot::{Drawing, Effort, FAST, PLAIN, Pass, STEEP, THIN_LINE};
 use crate::{
     Effect, Session, SynthesizerSound,
     canvas::{Area, Canvas, Colour, Layer},
     live::Moved,
+    modulators::Destination,
     sound::norm,
 };
 
@@ -35,12 +36,21 @@ impl Movable for SynthesizerSound {
     }
 }
 
+/// A value that moves too fast for the display.
+#[derive(Clone, Copy)]
+enum Fast {
+    /// Both ends of its way take long to find, and only a new curve needs them.
+    Unknown(Destination),
+    /// The number of the value, and both ends of its way.
+    Known(u8, f32, f32),
+}
+
 /// The values of a picture as the modulators have moved them.
-pub(super) struct Live<T> {
+pub(super) struct Live<'a, T> {
     values: T,
-    /// The numbers of the values that move too fast for the display, each with both ends of its
-    /// way.
-    ways: [Option<(u8, f32, f32)>; SHOWN_PARAMETERS],
+    session: &'a Session,
+    track: TrackIndex,
+    fast: [Cell<Option<Fast>>; SHOWN_PARAMETERS],
 }
 
 /// The curves that stand for the whole way of the values, as parts of this way.
@@ -48,14 +58,16 @@ const PARTS: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 /// The number of these curves.
 pub(super) const CURVES: usize = PARTS.len();
 
-impl<T: Movable> Live<T> {
+impl<'a, T: Movable> Live<'a, T> {
     /// Moves the values of a module as the screen shows them at present.
-    pub(super) fn new(session: &Session, track: TrackIndex, place: Place, values: T) -> Self {
+    pub(super) fn new(session: &'a Session, track: TrackIndex, place: Place, values: T) -> Self {
         let mut live = Self {
             values,
-            ways: [None; SHOWN_PARAMETERS],
+            session,
+            track,
+            fast: [const { Cell::new(None) }; SHOWN_PARAMETERS],
         };
-        for (way, (destination, moved)) in live.ways.iter_mut().zip(session.live.moves(track)) {
+        for (fast, (destination, moved)) in live.fast.iter().zip(session.live.moves(track)) {
             if destination.place != place {
                 continue;
             }
@@ -63,10 +75,7 @@ impl<T: Movable> Live<T> {
                 Moved::At(place) => {
                     live.values.move_to(destination.number, place);
                 }
-                Moved::Blurred => {
-                    let ends = session.way(track, destination);
-                    *way = ends.map(|(low, high)| (destination.number, low, high));
-                }
+                Moved::Blurred => fast.set(Some(Fast::Unknown(destination))),
             }
         }
         live
@@ -75,10 +84,29 @@ impl<T: Movable> Live<T> {
     /// Returns the values with each fast one at the same part of its way, from 0 to 1.
     fn at(&self, part: f32) -> T {
         let mut values = self.values.clone();
-        for (number, low, high) in self.ways.iter().flatten() {
-            values.move_to(*number, low + part * (high - low));
+        for fast in &self.fast {
+            let way = match fast.get() {
+                None => continue,
+                Some(Fast::Known(number, low, high)) => Some((number, low, high)),
+                Some(Fast::Unknown(destination)) => self.find_way(destination),
+            };
+            fast.set(way.map(|(number, low, high)| Fast::Known(number, low, high)));
+            if let Some((number, low, high)) = way {
+                values.move_to(number, low + part * (high - low));
+            }
         }
         values
+    }
+
+    #[inline(never)]
+    fn find_way(&self, destination: Destination) -> Option<(u8, f32, f32)> {
+        let (low, high) = self.session.way(self.track, destination)?;
+        Some((destination.number, low, high))
+    }
+
+    /// Returns the values without the fast ones, for what no modulator moves.
+    pub(super) const fn steady(&self) -> &T {
+        &self.values
     }
 
     /// Returns the values with each fast one in the middle of its way.
@@ -103,8 +131,14 @@ impl<T: Movable> Live<T> {
 
     /// Returns whether one of the values with these numbers is too fast for the display.
     pub(super) fn is_fast(&self, numbers: &[u8]) -> bool {
-        let mut ways = self.ways.iter().flatten();
-        ways.any(|(number, ..)| numbers.contains(number))
+        self.fast.iter().any(|fast| {
+            let number = match fast.get() {
+                None => return false,
+                Some(Fast::Unknown(destination)) => destination.number,
+                Some(Fast::Known(number, ..)) => number,
+            };
+            numbers.contains(&number)
+        })
     }
 }
 
@@ -135,12 +169,23 @@ pub(super) fn crossed(colour: Colour, back: Colour) -> Colour {
 /// values, both from 0 to 1.
 pub(super) fn live_curve<T: Movable, H: FnMut(f32) -> f32>(
     canvas: &mut Canvas<'_>,
-    live: &Live<T>,
+    live: &Live<'_, T>,
     plot: &Plot<'_>,
     height: impl Fn(&T) -> H,
 ) {
+    let effort = if plot.ground.is_some() { PLAIN } else { STEEP };
+    live_curve_with(canvas, live, (plot, effort), height);
+}
+
+/// Draws a curve as [`live_curve`] does, with the effort that one without a fast value takes.
+pub(super) fn live_curve_with<T: Movable, H: FnMut(f32) -> f32>(
+    canvas: &mut Canvas<'_>,
+    live: &Live<'_, T>,
+    (plot, effort): (&Plot<'_>, Effort),
+    height: impl Fn(&T) -> H,
+) {
     let is_fast = live.is_fast(plot.numbers);
-    let mut drawing = begin(plot, is_fast);
+    let mut drawing = begin(plot, (!is_fast).then_some(effort));
     while drawing.next_pass(canvas) {
         let mut heights = begun(&height, live, is_fast);
         while let Some(place) = drawing.place() {
@@ -150,13 +195,12 @@ pub(super) fn live_curve<T: Movable, H: FnMut(f32) -> f32>(
 }
 
 #[inline(never)]
-fn begin(plot: &Plot<'_>, is_fast: bool) -> Drawing {
-    let passes = passes(plot, is_fast);
-    let (step, effort) = match (is_fast, plot.ground) {
-        (false, Some(_)) => (plot.step, PLAIN),
-        (false, None) => (plot.step, STEEP),
-        (true, _) if plot.step == 1 => (FAST_STEP, FAST),
-        (true, _) => (FAST_STEP + 2, FAST),
+fn begin(plot: &Plot<'_>, effort: Option<Effort>) -> Drawing {
+    let passes = passes(plot, effort.is_none());
+    let (step, effort) = match effort {
+        Some(effort) => (plot.step, effort),
+        None if plot.step == 1 => (FAST_STEP, FAST),
+        None => (FAST_STEP + 2, FAST),
     };
     Drawing::new(plot.area, step, passes, effort)
 }
@@ -166,7 +210,7 @@ fn begin(plot: &Plot<'_>, is_fast: bool) -> Drawing {
 #[inline(never)]
 fn begun<T: Movable, H>(
     height: &impl Fn(&T) -> H,
-    live: &Live<T>,
+    live: &Live<'_, T>,
     is_fast: bool,
 ) -> [Option<H>; CURVES] {
     let parts = if is_fast {

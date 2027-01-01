@@ -1,14 +1,15 @@
 //! What the controls do on the screens of the insert effects and of the sends.
 
 use vave_mod::{INSERTS, InsertIndex, Norm};
-use vave_seq::HistoryError;
+use vave_seq::{HistoryError, TrackIndex};
 
 use super::{Interface, OctaveMove, moved};
 use crate::{
-    Effect, EffectKind, Effects, Screen, Session,
+    Effect, EffectKind, Effects, Screen, Session, Time,
     effects::{ON, SEND_PAGES, distortion},
     pages::Knobs,
     sound,
+    spectrum::Pace,
 };
 
 /// What the screens of the effects show.
@@ -18,6 +19,37 @@ pub(super) struct View {
     /// The page of the insert effect. One with fewer pages shows its last one instead.
     page: u8,
     send_page: u8,
+    /// The band of an equalizer whose knob has turned last on the open page.
+    band: Option<u8>,
+    /// The last turn of a knob.
+    turned: Option<Time>,
+    /// The numbers of events and of changes of the session that changed only the values of an
+    /// equalizer on its open page.
+    equalizer_changes: [u32; 2],
+}
+
+/// How long the spectrum stands still after the last turn of a knob, and how long the engine copies
+/// no sound for it. The copy lasts 46 ms, so it is whole again before the spectrum moves.
+const TURN_MILLIS: u32 = 150;
+const NO_COPY_MILLIS: u32 = 80;
+
+impl View {
+    pub(super) const fn note_turn(&mut self, now: Time) {
+        self.turned = Some(now);
+    }
+
+    /// Returns what the spectrum does at a time, and forgets the last turn once it is over.
+    pub(super) fn pace(&mut self, now: Time) -> Pace {
+        let since = self.turned.map(|turned| now.millis_since(turned));
+        match since {
+            Some(..NO_COPY_MILLIS) => Pace::Rests,
+            Some(..TURN_MILLIS) => Pace::Waits,
+            _ => {
+                self.turned = None;
+                Pace::Moves
+            }
+        }
+    }
 }
 
 impl Interface {
@@ -88,7 +120,22 @@ impl Interface {
 
     pub(super) fn open_effect(&mut self, session: &mut Session) {
         self.effects.page = 0;
+        self.effects.band = None;
         self.show(Screen::Insert, session);
+    }
+
+    /// Returns the number of the band of an equalizer whose knob has turned last, from 0 to 3,
+    /// since its page is open.
+    pub(crate) const fn turned_band(&self) -> Option<u8> {
+        self.effects.band
+    }
+
+    /// Returns the slot behind which the screen shows the spectrum of the sound, if it does.
+    pub(crate) fn tapped_slot(&self, session: &Session) -> Option<(TrackIndex, InsertIndex)> {
+        let is_shown = self.screen == Screen::Insert
+            && !self.is_assigning()
+            && self.effect(session).kind() == Some(EffectKind::Eq);
+        is_shown.then(|| (self.track, self.slot()))
     }
 
     pub(super) fn turn_effect_page(&self, direction: i8, session: &Session) -> Option<OctaveMove> {
@@ -116,6 +163,7 @@ impl Interface {
         let kind = kind.and_then(|kind| EffectKind::ALL.get(kind)).copied();
         if kind != old {
             self.effects.page = 0;
+            self.effects.band = None;
             let result = session.set_effect(self.track, self.slot(), Effect::new(kind));
             self.note(result);
         }
@@ -129,8 +177,15 @@ impl Interface {
         }
     }
 
+    /// Returns the numbers of events and of changes of the session that changed only the values of
+    /// an equalizer on its open page.
+    pub(crate) const fn equalizer_changes(&self) -> [u32; 2] {
+        self.effects.equalizer_changes
+    }
+
     /// Does what a knob from 0 to 3 does on a screen of the effects.
     pub(super) fn turn_effect(&mut self, knob: u8, detents: i8, session: &mut Session) {
+        let old = session.changes();
         let result = if self.screen == Screen::Inserts {
             match InsertIndex::new(knob) {
                 Ok(slot) => self.turn_mix(slot, detents, session),
@@ -141,9 +196,17 @@ impl Interface {
             match knobs.get(usize::from(knob)).copied().flatten() {
                 None => Ok(()),
                 Some(number) if self.screen == Screen::Sends => session.turn_send(number, detents),
-                Some(number) => self.turn_insert((self.slot(), number), detents, session),
+                Some(number) => {
+                    self.effects.band = Some(knob);
+                    self.turn_insert((self.slot(), number), detents, session)
+                }
             }
         };
+        if self.tapped_slot(session).is_some() {
+            let [events, changes] = &mut self.effects.equalizer_changes;
+            *events = events.wrapping_add(1);
+            *changes = changes.wrapping_add(session.changes().wrapping_sub(old));
+        }
         self.note(result);
     }
 

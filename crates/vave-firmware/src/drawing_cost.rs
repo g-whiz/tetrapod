@@ -19,11 +19,11 @@ mod recovery;
 #[expect(dead_code, reason = "this image keeps no projects")]
 mod zeros;
 
-use core::hint::black_box;
+use core::{array, hint::black_box};
 
 use fm1::{Board, entry};
 use static_cell::{ConstStaticCell, StaticCell};
-use vave_demo::{Breaks, ComputedBreaks, Frame, Memory, Sound};
+use vave_demo::{Breaks, ComputedBreaks, Frame, Memory, Sound, SpectrumMemory};
 use vave_kernels::drawing_log::{DRAWN, END, PART, PICTURE, SCREEN, START, TILE};
 use vave_seq::{
     BLOCK_FRAMES, BlockOutput, Chance, ClipId, ClipIndex, ClipSettings, ClipStep, Condition, Edit,
@@ -130,11 +130,12 @@ const PAGES: [&str; 7] = [
     "page 6, knobs",
     "page 7, knobs",
 ];
+const EQ: &str = "EQ";
 /// The kinds of insert effects, in the order in which ALGORITHM finds them.
 const EFFECTS: [&str; 6] = [
     "filter",
     "distortion",
-    "EQ",
+    EQ,
     "compressor",
     "gate",
     "ring modulator",
@@ -167,6 +168,7 @@ static INTERFACE: StaticCell<Interface> = StaticCell::new();
 /// The interface after the list of projects, which the first one keeps offering.
 static LATER_INTERFACE: StaticCell<Interface> = StaticCell::new();
 static MEMORY: Memory = Memory::with([zeros::TRACK; _]);
+static SPECTRUM: SpectrumMemory = SpectrumMemory::new();
 static BREAKS: ComputedBreaks = ComputedBreaks::new();
 static BLOCK: ConstStaticCell<[Frame; FRAMES]> = ConstStaticCell::new([[0; 2]; FRAMES]);
 
@@ -183,7 +185,8 @@ struct Device {
 fn run(_: Board) -> ! {
     let session = SESSION.take();
     session.start_anew();
-    let (sound, filled) = Sound::with_demo(&MEMORY, Breaks::Computed(&BREAKS), session);
+    let (mut sound, filled) = Sound::with_demo(&MEMORY, Breaks::Computed(&BREAKS), session);
+    sound.show_spectrum(&SPECTRUM);
     if filled.is_err() {
         write_line("the demo does not fit");
         stop::halt_masked();
@@ -395,6 +398,9 @@ impl Device {
             name(SCREEN, kind);
             self.tap(edit);
             self.turn_pages(|_| ());
+            if kind == EQ {
+                self.show_spectrum();
+            }
             self.tap(home);
         }
         for _ in 0..2 {
@@ -415,6 +421,33 @@ impl Device {
         self.turn_pages(|_| ());
         self.tap(home);
         self.tap(home);
+    }
+
+    /// Computes the spectrum of the sound behind the equalizer, and then draws one whose bars all
+    /// change in each picture.
+    fn show_spectrum(&mut self) {
+        /// The blocks until the bars move again after a turn of a knob.
+        const BLOCKS_OF_TURN: u32 = 40;
+        self.play(BLOCKS_OF_TURN);
+        name(SCREEN, "EQ, computing its spectrum");
+        write_line(PICTURE);
+        let mut is_computing = true;
+        while is_computing {
+            write_line(START);
+            is_computing = self.sound.step_spectrum(self.session);
+            write_line(DRAWN);
+        }
+        self.session.sample_values();
+        name(SCREEN, "EQ, spectrum");
+        self.picture.forget();
+        self.measure_picture();
+        for loudest in [-48.0, -24.0, 0.0] {
+            let levels = [loudest, loudest - 12.0];
+            self.session
+                .set_spectrum(array::from_fn(|number| levels[number % 2]));
+            self.play(BLOCKS_BETWEEN);
+            self.measure_picture();
+        }
     }
 
     /// Turns each knob on every page from the first one on. The button for the

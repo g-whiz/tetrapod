@@ -20,10 +20,13 @@ mod macros;
 #[cfg(test)]
 mod moved_hits;
 #[cfg(test)]
+mod spectra;
+#[cfg(test)]
 mod stored;
 
 use vave_demo::{
     Breaks, ComputedBreaks, Frame, Job, Keeper, KeeperMemory, Memory, RamFlash, Sound,
+    SpectrumMemory,
 };
 use vave_dsp::{decoder::Speed, three_bit::Decoder};
 use vave_engine::{Cores, OneCore, Recording, chops::ChopSpeed};
@@ -43,7 +46,9 @@ const SECOND: usize = 344 * 128;
 
 fn sound() -> Sound {
     let breaks = Box::leak(Box::new(ComputedBreaks::new()));
-    Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks))
+    let mut sound = Sound::new(Box::leak(Box::new(Memory::new())), Breaks::Computed(breaks));
+    sound.show_spectrum(Box::leak(Box::new(SpectrumMemory::new())));
+    sound
 }
 
 fn play(volume: f32, tracks: impl IntoIterator<Item = u8>) -> Vec<Frame> {

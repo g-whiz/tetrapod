@@ -1,11 +1,11 @@
 //! The values of the screen that the modulators move, on their way from the engine.
 
-use vave_dsp::exp2;
+use vave_dsp::{exp2, spectrum::LEVELS};
 use vave_engine::{
     SAMPLER_LEVEL,
     chops::{CHOP, ChopSettings},
 };
-use vave_mod::{Curve, Norm, Place, Sum};
+use vave_mod::{Curve, InsertIndex, Norm, Place, Sum};
 use vave_seq::TrackIndex;
 
 use super::Session;
@@ -50,6 +50,39 @@ impl Session {
     /// of a picture, the upper and the lower part of it would show different values.
     pub fn sample_values(&mut self) {
         self.live.sample();
+        self.spectrum.sample();
+    }
+
+    /// Returns the insert slot behind which the screen shows the spectrum of the sound, if it
+    /// does.
+    ///
+    /// While [`needs_sound`](Self::needs_sound) returns `true`, a player lets the engine copy what
+    /// comes out of the slot. It passes its levels to
+    /// [`set_spectrum`](Self::set_spectrum) while [`needs_spectrum`](Self::needs_spectrum) returns
+    /// `true`. The function is safe to call in the audio path.
+    #[must_use]
+    pub const fn tapped_slot(&self) -> Option<(TrackIndex, InsertIndex)> {
+        self.spectrum.tapped()
+    }
+
+    /// Returns whether the engine has to copy the sound of the slot. It need not while a knob turns.
+    /// The function is safe to call in the audio path.
+    #[must_use]
+    pub fn needs_sound(&self) -> bool {
+        self.spectrum.needs_sound()
+    }
+
+    /// Returns whether the next picture can show new levels. It cannot while a knob turns,
+    /// because the display then follows the hand first.
+    #[must_use]
+    pub fn needs_spectrum(&self) -> bool {
+        self.spectrum.needs_levels()
+    }
+
+    /// Reports the levels behind the present [`tapped_slot`](Self::tapped_slot) for the next
+    /// picture, in decibels relative to a sine of full scale.
+    pub fn set_spectrum(&mut self, levels: [f32; LEVELS]) {
+        self.spectrum.set_levels(levels);
     }
 
     /// Returns where the modulators have moved the value on a card. `stored` is the set value

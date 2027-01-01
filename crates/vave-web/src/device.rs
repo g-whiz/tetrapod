@@ -1,4 +1,4 @@
-use vave_demo::{Frame, Keeper, KeeperMemory, Memory, RamFlash, Sound};
+use vave_demo::{Frame, Keeper, KeeperMemory, Memory, RamFlash, Sound, SpectrumMemory};
 use vave_ui::{
     Control, Event, Interface, Knob, Picture, Region, SIZE, Schedule, Session, Time, Turn,
     canvas::Canvas,
@@ -58,7 +58,9 @@ impl Device {
     #[must_use]
     pub fn with_breaks(data: Vec<u8>) -> Option<Self> {
         let memory = Box::leak(Box::new(Memory::new()));
-        Sound::with_breaks(memory, data.leak()).map(Self::with_sound)
+        let mut sound = Sound::with_breaks(memory, data.leak())?;
+        sound.show_spectrum(Box::leak(Box::new(SpectrumMemory::new())));
+        Some(Self::with_sound(sound))
     }
 
     fn with_sound(sound: Sound) -> Self {
@@ -179,6 +181,7 @@ impl Device {
             return true;
         }
         if self.schedule.begins_picture(now) {
+            while self.sound.step_spectrum(&mut self.session) {}
             self.session.sample_values();
         }
         if self.schedule.is_late(now) {

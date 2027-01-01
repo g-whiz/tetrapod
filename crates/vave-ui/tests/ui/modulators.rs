@@ -937,9 +937,10 @@ fn a_still_notch_reaches_the_lower_edge_beside_a_fast_value() {
         }
         stage.wait(40);
         stage.draw();
-        let edge = upper_edge(&stage.display);
-        let lowest = edge.iter().max().unwrap();
-        assert_eq!(*lowest, END, "{detents} detents: {edge:?}");
+        let panel = stage.display[END * 240 + 230];
+        let mut columns = 20..220;
+        let is_drawn = |x: usize| stage.display[END * 240 + x] != panel;
+        assert!(columns.any(is_drawn), "{detents} detents");
     }
 }
 

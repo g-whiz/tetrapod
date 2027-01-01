@@ -10,9 +10,12 @@ use crate::{
     interface::{Sign, is_wait_on},
     notes::PAGE_STEPS,
     session::NO_SOUND,
+    spectrum::{Bars, PLOT},
 };
 
 const STRIPS: usize = WIDTH / ROWS;
+/// The strips with the picture of an equalizer.
+const PLOT_STRIPS: Strips = Strips::of_rows(PLOT.y, PLOT.y + PLOT.height);
 
 /// A set of the 30 strips of the display, one bit for each.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,11 +26,22 @@ impl Strips {
     pub(crate) const ALL: Self = Self((1 << STRIPS) - 1);
 
     /// Returns the strips that hold a row from `first` up to `end`.
-    pub(crate) fn of_rows(first: i16, end: i16) -> Self {
-        (0..STRIPS)
-            .zip((0_i16..).step_by(ROWS))
-            .filter(|(_, top)| *top < end && top + Canvas::HEIGHT > first)
-            .fold(Self::default(), |all, (strip, _)| Self(all.0 | 1 << strip))
+    pub(crate) const fn of_rows(first: i16, end: i16) -> Self {
+        Self(Self::above(end + Canvas::HEIGHT - 1).0 & !Self::above(first).0)
+    }
+
+    /// Returns the strips that lie above a row as a whole.
+    const fn above(row: i16) -> Self {
+        let rows = if row < 0 {
+            0
+        } else {
+            row.cast_unsigned() as usize
+        };
+        if rows / ROWS < STRIPS {
+            Self((1 << (rows / ROWS)) - 1)
+        } else {
+            Self::ALL
+        }
     }
 
     pub(crate) const fn only(strip: usize) -> Self {
@@ -44,6 +58,10 @@ impl Strips {
 
     pub(crate) const fn remove_all(&mut self, others: Self) {
         self.0 &= !others.0;
+    }
+
+    pub(crate) const fn keep(&mut self, others: Self) {
+        self.0 &= others.0;
     }
 
     pub(crate) const fn contains(self, strip: usize) -> bool {
@@ -116,10 +134,14 @@ pub struct Shown {
     moving: Moving,
     /// The marks that show where modulators have moved the values.
     marks: [Option<MovingMark>; MARKS],
+    /// The number of the last change of the spectrum and its bars, if the screen shows one.
+    spectrum: Option<(u32, Bars)>,
     /// The number of moves of the water on this screen.
     water: u32,
     /// The number of changes of only the macros on the overview.
     macros: u32,
+    /// The number of turns that changed only the values of an equalizer on its page.
+    equalizer: u32,
     /// What shows over the screen for a short time.
     sign: Option<Sign>,
 }
@@ -134,8 +156,10 @@ impl Shown {
             view: None,
             moving: Moving::Nothing,
             marks: [None; MARKS],
+            spectrum: None,
             water: 0,
             macros: 0,
+            equalizer: 0,
             sign: None,
         }
     }
@@ -190,7 +214,7 @@ impl Shown {
             | Screen::Settings
             | Screen::Recording => Moving::Nothing,
         };
-        let screen = interface.screen();
+        let (screen, sign) = (interface.screen(), interface.sign(session));
         let view = View {
             screen,
             track: matches!(
@@ -208,41 +232,19 @@ impl Shown {
                     | Screen::Insert
             )
             .then(|| interface.track()),
-            page: match screen {
-                Screen::Sound => Some(interface.sound_page(session)),
-                Screen::Modulator => Some(interface.modulator_page(session)),
-                Screen::Insert | Screen::Sends => Some(interface.effect_pages(session).1),
-                Screen::Note => Some(interface.value_page() as u8),
-                Screen::Steps => Some(interface.page()),
-                Screen::Overview
-                | Screen::Mixer
-                | Screen::Effects
-                | Screen::FirstFree
-                | Screen::SecondFree
-                | Screen::ThirdFree
-                | Screen::Track
-                | Screen::Chop
-                | Screen::Engines
-                | Screen::Modulators
-                | Screen::Connections
-                | Screen::Inserts
-                | Screen::Projects
-                | Screen::ProjectActions
-                | Screen::DeleteQuestion
-                | Screen::SaveQuestion
-                | Screen::Settings
-                | Screen::Recording => None,
-            }
-            .map(|page| (interface.clip().clip(), page)),
+            page: page_of(interface, session).map(|page| (interface.clip().clip(), page)),
         };
         Self {
             changes,
             view: Some(view),
             moving,
             marks: draw::moving_marks(interface, session),
+            spectrum: (session.spectrum.tapped().is_some() && sign.is_none())
+                .then(|| session.spectrum.change()),
             water: interface.shown_breakwater().map_or(0, Breakwater::moves),
             macros: interface.macro_draws(),
-            sign: interface.sign(session),
+            equalizer: interface.equalizer_changes()[0],
+            sign,
         }
     }
 
@@ -264,8 +266,9 @@ impl Shown {
             (new, old) => new == old,
         };
         moving
-            && (self.changes, self.view, self.water, self.macros, self.sign)
-                == (old.changes, old.view, old.water, old.macros, old.sign)
+            && (self.changes, self.view, self.water, self.sign)
+                == (old.changes, old.view, old.water, old.sign)
+            && (self.macros, self.equalizer) == (old.macros, old.equalizer)
     }
 
     /// Returns the strips in which decoration has moved since `old`.
@@ -274,6 +277,23 @@ impl Shown {
             Strips::NONE
         } else {
             Strips::of_rows(breakwater::TOP, 240)
+        }
+    }
+
+    pub(crate) const fn has_spectrum(&self) -> bool {
+        self.spectrum.is_some()
+    }
+
+    /// Returns the bars in whose strips only the picture of an equalizer can look different from
+    /// `old`, because the spectrum behind it has moved.
+    pub(crate) fn spectrum_since(&self, old: &Self) -> Bars {
+        let Some((new, changed)) = self.spectrum else {
+            return Bars::NONE;
+        };
+        match old.spectrum.map(|(old, _)| new.wrapping_sub(old)) {
+            Some(0) => Bars::NONE,
+            Some(1) => changed,
+            _ => Bars::ALL,
         }
     }
 
@@ -286,6 +306,11 @@ impl Shown {
         let mut strips = Strips::default();
         if self.macros != old.macros {
             strips.add(Strips::of_rows(breakwater::TOP, 240));
+        }
+        if self.equalizer != old.equalizer {
+            let (first, end) = draw::VALUE_ROWS;
+            strips.add(PLOT_STRIPS);
+            strips.add(Strips::of_rows(first, end));
         }
         if self.sign != old.sign {
             let (first, end) = draw::sign_rows();
@@ -352,8 +377,13 @@ impl Shown {
             }
             (Moving::Values(_), Moving::Values(_)) => {
                 let has_cards = self.view.is_some_and(|view| view.screen == Screen::Track);
-                let end = if has_cards { 240 } else { draw::PANEL_END };
-                strips.add(Strips::of_rows(0, end));
+                strips.add(if has_cards {
+                    Strips::ALL
+                } else if self.has_spectrum() && old.has_spectrum() {
+                    PLOT_STRIPS
+                } else {
+                    Strips::of_rows(0, draw::PANEL_END)
+                });
             }
             (
                 Moving::Nothing
@@ -369,6 +399,35 @@ impl Shown {
             }
         }
         strips
+    }
+}
+
+/// Returns the number of the open page, if the screen has several.
+fn page_of(interface: &Interface, session: &Session) -> Option<u8> {
+    match interface.screen() {
+        Screen::Sound => Some(interface.sound_page(session)),
+        Screen::Modulator => Some(interface.modulator_page(session)),
+        Screen::Insert | Screen::Sends => Some(interface.effect_pages(session).1),
+        Screen::Note => Some(interface.value_page() as u8),
+        Screen::Steps => Some(interface.page()),
+        Screen::Overview
+        | Screen::Mixer
+        | Screen::Effects
+        | Screen::FirstFree
+        | Screen::SecondFree
+        | Screen::ThirdFree
+        | Screen::Track
+        | Screen::Chop
+        | Screen::Engines
+        | Screen::Modulators
+        | Screen::Connections
+        | Screen::Inserts
+        | Screen::Projects
+        | Screen::ProjectActions
+        | Screen::DeleteQuestion
+        | Screen::SaveQuestion
+        | Screen::Settings
+        | Screen::Recording => None,
     }
 }
 

@@ -23,6 +23,8 @@ const SCREEN_MILLIS: u64 = 30;
 /// The turns of ALGORITHM from an empty slot that lead to a filter, a distortion, and an
 /// equalizer. These are the most expensive kinds, and each one goes into a slot of its own.
 const EFFECTS: [i32; 3] = [1, 2, 3];
+/// The slot that then holds the equalizer.
+pub(crate) const EQUALIZER_SLOT: usize = 2;
 /// The turns of SELECT from the first slot to the last one. The screen opens with the slot that
 /// was selected last.
 pub(crate) const LAST_SLOT: i32 = 2;

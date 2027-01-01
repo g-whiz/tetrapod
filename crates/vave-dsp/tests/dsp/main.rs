@@ -57,6 +57,8 @@ mod ring_modulator;
 #[cfg(test)]
 mod sine;
 #[cfg(test)]
+mod spectrum;
+#[cfg(test)]
 mod square_root;
 #[cfg(test)]
 mod support;

@@ -66,6 +66,8 @@ Section 2 of `docs/design/architecture.md` defines block, control tick, track, i
 
 After the last tick, each insert processes the whole block in the order of the slots, and then the channel applies its level and pan to it. The kernels still work tick by tick, so the result has the same bits as that of one tick after another. The code of one insert then stays in the instruction cache for four ticks. If all inserts and the instrument took turns in each tick, they would evict each other, and the flash would deliver their code up to four times in a block. A first model of a cache of 32 KiB estimates that this order saves 14% of the slowest block of `song-busy` on both cores together, and 16% of that of `song-drums`. It includes the interrupts and takes 520 cycles for a missing line. The unit confirms the size of the saving. The slowest block of `song-busy` fell from 2,707 to 2,322 thousand cycles there, which is 14%, and that of `song-drums` from 3,472 to 2,878, which is 17% (measured on 2026-12-27, Section 2.5 of `docs/research/hardware.md`). By the present model, which `just song-times-model` runs, a missing line of code costs 746 cycles after a jump and 484 behind the line before it (Section 2.5.9 there).
 
+`TrackInput::with_tap` lets the track add half the sum of what comes out of one insert slot to a `Ring` of `vave-dsp` after the block of this slot, for the spectrum on the page of an EQ (Section 3.10 of `docs/design/interface-code.md`). It changes no bit of the sound.
+
 The private type `Chain` in the module `track` holds these steps. `Chain::start_block` does what comes before the first tick, and `Chain::apply` handles one event. The plan of Section 10.1 fits into these two places. The first can end voices before the events, and the second can refuse a new note and count it as dropped. Neither does so yet, and `TrackInput` has no field for a plan.
 
 A voice renders the part of the tick before its stored frame with its old settings and the rest with the new ones. A note therefore starts and ends on its exact frame, although parameters change once per tick.
@@ -2449,6 +2451,7 @@ impl<'a> TrackInput<'a> {
     pub const fn with_load(self) -> Self;
     pub const fn with_changes(self, changes: &'a [PatchChange]) -> Self;
     pub const fn with_shown(self, parameters: &'a [ParameterIndex]) -> Self;
+    pub const fn with_tap(self, slot: InsertIndex, ring: &'a Ring) -> Self;
 }
 impl Mixer {
     pub const fn new() -> Self;

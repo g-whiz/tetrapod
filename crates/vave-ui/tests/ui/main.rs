@@ -55,6 +55,8 @@ mod shaping;
 #[cfg(test)]
 mod sounds;
 #[cfg(test)]
+mod spectra;
+#[cfg(test)]
 mod stage;
 #[cfg(test)]
 mod takes;

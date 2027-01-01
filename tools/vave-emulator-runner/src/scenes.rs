@@ -11,7 +11,7 @@ use crate::{
     load_watch::SeenLoad,
     machine::power_on_firmware,
     prototype::{EDIT, ENV, FIRST_KEY, FX, HOME, Heard, REC, SELECT, Script},
-    scene_setup::{LAST_SLOT, MACRO_TRACK, SceneSetup, VALUE_KNOBS, prepare},
+    scene_setup::{EQUALIZER_SLOT, LAST_SLOT, MACRO_TRACK, SceneSetup, VALUE_KNOBS, prepare},
     song_times::Executed,
 };
 
@@ -148,6 +148,9 @@ pub struct SceneLoad {
     pub overview: Option<u16>,
     /// The same on the page of each insert effect of the drum kit, if it has any.
     pub effects: Option<[u16; 3]>,
+    /// The pictures in a second on the page of the equalizer of the drum kit, whose spectrum moves,
+    /// if it has one.
+    pub spectrum: Option<u8>,
     /// The same while the macro of an armed track moves 8 values, if one does, with the fewest
     /// pictures in a second.
     pub macros: Option<(u16, u8)>,
@@ -201,6 +204,12 @@ impl fmt::Display for SceneLoad {
             write!(
                 f,
                 ", the pages of the effects are complete after {first}, {second}, and {third} ms, and the overview after {overview} ms"
+            )?;
+        }
+        if let Some(pictures) = self.spectrum {
+            write!(
+                f,
+                ". The page of the equalizer shows {pictures} pictures a second"
             )?;
         }
         if let Some((slowest, pictures)) = self.macros {
@@ -402,6 +411,18 @@ impl ChipScript {
         Ok((slowest, pictures))
     }
 
+    /// Returns the pictures in a second on the present page, whose spectrum moves with the sound.
+    fn watch_spectrum(&mut self, scene: usize) -> Result<u8, String> {
+        self.wait(LOOK_MILLIS, |_| ())?;
+        let load = self.load()?;
+        if load.late > 0 || load.pictures < LEAST_PICTURES {
+            return Err(format!(
+                "scene {scene} shows the spectrum of an equalizer too slowly or with late blocks, {load:?}"
+            ));
+        }
+        Ok(load.pictures)
+    }
+
     /// Presses a button and waits until its screen is complete.
     fn tap(&mut self, id: u8) -> Result<(), String> {
         for down in [true, false] {
@@ -461,6 +482,9 @@ impl ChipScript {
             self.warm_up()?;
             let name = format!("the page of effect {}", slot + 1);
             *page = self.open(EDIT, result.scene, &name)?;
+            if slot == EQUALIZER_SLOT {
+                result.spectrum = Some(self.watch_spectrum(result.scene)?);
+            }
             *slowest = self.turn_knobs(result.scene, extent)?;
             self.go_to(&[HOME])?;
         }
@@ -494,6 +518,7 @@ impl ChipScript {
             kit: 0,
             overview: None,
             effects: None,
+            spectrum: None,
             macros: None,
             gap: 0,
             gap_strips: (0, 0),

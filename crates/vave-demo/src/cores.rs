@@ -1,6 +1,6 @@
-use vave_dsp::drums::metal::Loops;
+use vave_dsp::{drums::metal::Loops, spectrum::Ring};
 use vave_engine::{Recording, Track, TrackInput, Work, chops::Chops, mixer::ReverbWork};
-use vave_mod::Patch;
+use vave_mod::{InsertIndex, Patch};
 use vave_seq::{BlockOutput, TRACKS, TrackIndex};
 use vave_ui::{Session, TrackKind};
 
@@ -71,6 +71,7 @@ pub(crate) struct Shared<'a> {
     pub(crate) recordings: &'a [Recording<'static>],
     pub(crate) loops: Loops<'a>,
     pub(crate) shown: &'a [ShownParameters; TRACKS],
+    pub(crate) tap: Option<(TrackIndex, InsertIndex, &'static Ring)>,
 }
 
 impl Shared<'_> {
@@ -94,6 +95,10 @@ impl Shared<'_> {
             .with_loops(self.loops)
             .with_changes(changes.list())
             .with_shown(shown.list());
+        let input = match self.tap {
+            Some((track, slot, ring)) if track == index => input.with_tap(slot, ring),
+            _ => input,
+        };
         track.render(&input);
     }
 }

@@ -335,7 +335,7 @@ fn process(state: &mut State, emit: &mut dyn FnMut(Event)) {
             emit(Event::StageEnd(Stage::Distortion));
         }
     }
-    inserts.play(&ticks, &mut state.left, &mut state.right);
+    inserts.play(&ticks, &mut state.left, &mut state.right, None);
     emit(Event::StageEnd(Stage::Distortion));
     let mut digest = Digest::new();
     for channel in [&state.left, &state.right] {

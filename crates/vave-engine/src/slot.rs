@@ -2,7 +2,7 @@
 
 use core::{mem, slice};
 
-use vave_dsp::Crossfade;
+use vave_dsp::{Crossfade, spectrum::Ring};
 use vave_mod::{
     INSERTS, InsertIndex, ModuleDescriptor, ModuleKind, ParameterIndex, Patch, Place,
     TrackModulation,
@@ -332,7 +332,7 @@ impl InsertSlot {
 ///     inserts.read(&TickContext::new(&modulation, &[], 0.0), tick);
 /// }
 /// let (mut left, mut right) = ([[0.1; 32]; 4], [[-0.1; 32]; 4]);
-/// inserts.play(&ticks, &mut left, &mut right);
+/// inserts.play(&ticks, &mut left, &mut right, None);
 /// assert_eq!((left[3][31], right[3][31]), (1.0, -1.0));
 /// # Ok::<(), Box<dyn core::error::Error>>(())
 /// ```
@@ -429,7 +429,7 @@ impl Inserts {
     }
 
     /// Sends a block of both channels through the slots, with the values that
-    /// [`read`](Self::read) found for each tick.
+    /// [`read`](Self::read) found for each tick. The ring of `tap` gets what comes out of its slot.
     ///
     /// The samples have to be finite. The function is safe to call in the audio path.
     pub fn play(
@@ -437,6 +437,7 @@ impl Inserts {
         ticks: &InsertTicks,
         left: &mut [TickBuffer; TICKS],
         right: &mut [TickBuffer; TICKS],
+        tap: Option<(InsertIndex, &Ring)>,
     ) {
         for (index, slot) in self.0.iter_mut().enumerate() {
             let channels = left.iter_mut().zip(&mut *right);
@@ -444,6 +445,11 @@ impl Inserts {
                 if let Some(tick) = tick.get(index) {
                     slot.play(tick, left, right);
                 }
+            }
+            if let Some((tapped, ring)) = tap
+                && usize::from(tapped.number()) == index
+            {
+                ring.add(left.as_flattened(), right.as_flattened());
             }
         }
     }
